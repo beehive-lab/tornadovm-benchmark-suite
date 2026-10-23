@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>io.github.beehive-lab</groupId>
+    <artifactId>tornadovm-benchmark-suite-kotlin</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <name>tornadovm-benchmark-suite-kotlin</name>
+    <description>Kotlin ports of TornadoVM benchmarks, on the harness of the Java suite</description>
+    <url>https://github.com/beehive-lab/tornadovm-benchmark-suite</url>
+
+    <licenses>
+        <license>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+        </license>
+    </licenses>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- The Kotlin API (tornado-kotlin-api) is not published yet: build TornadoVM with
+             `make KOTLIN=1`, which installs it in the local Maven repository, and pass that
+             build's version, e.g. -Dtornadovm.version=7.3.2-jdk22plus-dev. -->
+        <tornadovm.version/>
+        <suite.version>1.0.0-SNAPSHOT</suite.version>
+        <java.version>21</java.version>
+        <kotlin.version>2.4.20</kotlin.version>
+        <kotlin.jvm.target>21</kotlin.jvm.target>
+    </properties>
+
+    <dependencies>
+        <!-- All provided at run time: the TornadoVM SDK (built with KOTLIN=1) ships tornado-api,
+             tornado-kotlin-api and kotlin-stdlib; bin/tornado-benchmarks.py adds the Java suite. -->
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornadovm-benchmark-suite</artifactId>
+            <version>${suite.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-api</artifactId>
+            <version>${tornadovm.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-kotlin-api</artifactId>
+            <version>${tornadovm.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-stdlib</artifactId>
+            <version>${kotlin.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- Modules the Java suite requires (provided dependencies are not transitive). -->
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-matrices</artifactId>
+            <version>${tornadovm.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
+            <version>3.18.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.openjdk.jmh</groupId>
+            <artifactId>jmh-core</artifactId>
+            <version>1.29</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <profiles>
+        <profile>
+            <!-- The bytecode level of the Kotlin classes follows the TornadoVM build's JDK. -->
+            <id>kotlin-jdk22plus</id>
+            <activation>
+                <jdk>[22,)</jdk>
+            </activation>
+            <properties>
+                <kotlin.jvm.target>22</kotlin.jvm.target>
+                <java.version>22</java.version>
+            </properties>
+        </profile>
+    </profiles>
+
+    <build>
+        <finalName>${project.artifactId}</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <id>require-tornadovm-version</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireProperty>
+                                    <property>tornadovm.version</property>
+                                    <message>Pass the version of a TornadoVM built with `make KOTLIN=1`, e.g. mvn package -Dtornadovm.version=7.3.2-jdk22plus-dev</message>
+                                </requireProperty>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Kotlin compiles first (process-sources) and sees module-info.java; javac then only
+                 compiles module-info.java against the Kotlin classes. -->
+            <plugin>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-maven-plugin</artifactId>
+                <version>${kotlin.version}</version>
+                <configuration>
+                    <jvmTarget>${kotlin.jvm.target}</jvmTarget>
+                    <args>
+                        <!-- kotlinc's null checks have nothing to check in a kernel; TornadoVM removes
+                             them, but the benchmarks compile to the same code as the Java ones without. -->
+                        <arg>-Xno-param-assertions</arg>
+                        <arg>-Xno-call-assertions</arg>
+                        <arg>-Xno-receiver-assertions</arg>
+                    </args>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>kotlin-compile</id>
+                        <phase>process-sources</phase>
+                        <goals>
+                            <goal>compile</goal>
+                        </goals>
+                        <configuration>
+                            <sourceDirs>
+                                <sourceDir>${project.basedir}/src/main/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/main/java</sourceDir>
+                            </sourceDirs>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.11.0</version>
+                <configuration>
+                    <release>${java.version}</release>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
