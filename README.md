@@ -32,6 +32,8 @@ project that builds against a TornadoVM release from Maven Central and runs on a
 `BenchmarkRunner` also has `sgemv`, `spmv`, `dotvector`, `dotimage`, `rotatevector`, `rotateimage` and `hilbert`,
 which you can run by name with the runner directly (see [Run one benchmark by hand](#run-one-benchmark-by-hand)).
 
+Kotlin ports of seven of them are in `kotlin/` (see [Kotlin benchmarks](#kotlin-benchmarks)).
+
 ## 1. Install Java 21 and TornadoVM with SDKMAN!
 
 Install [SDKMAN!](https://sdkman.io/install) if you do not have it:
@@ -182,6 +184,35 @@ sizes (median speedup over Java):
 | `blackscholes` | ~0.85x |
 
 Use `--medium` or `--full` to see how the speedup grows with the data size.
+
+## Kotlin benchmarks
+
+`kotlin/` holds Kotlin ports of seven of the benchmarks: `saxpy`, `sgemm`, `blackscholes`, `nbody`, `mandelbrot`,
+`dft` and `montecarlo`. They are ported statement by statement from the Java ones (`parallelFor` in place of
+`@Parallel`), run on the same harness, and print the same `Performance:` lines with `bm=kotlin-<name>-...`.
+
+They need a TornadoVM with Kotlin support, which is not released yet: build TornadoVM from source with
+`make KOTLIN=1 BACKEND=<backends>`. That build installs the Kotlin API (`tornado-kotlin-api`) in your local Maven
+repository and ships it, with `kotlin-stdlib`, in its SDK. Point `TORNADOVM_HOME` at that SDK, then build the Java
+suite (installed, so the Kotlin project can use it) and the Kotlin benchmarks against that TornadoVM version:
+
+```bash
+mvn install                                                         # the Java suite, on JDK 21
+mvn -f kotlin/pom.xml package -Dtornadovm.version=<version>         # e.g. 7.3.2-jdk22plus-dev
+```
+
+`<version>` is the version of your TornadoVM build, as in the name of its SDK directory
+(`tornadovm-<version>-<backends>`). Then run them like the Java benchmarks, with `--kotlin`:
+
+```bash
+python3 bin/tornado-benchmarks.py --kotlin --jvm="-Xms4G -Xmx4G"                     # all, default sizes
+python3 bin/tornado-benchmarks.py --kotlin --benchmark sgemm --validate                # one benchmark
+python3 bin/tornado-benchmarks.py --kotlin --compareJava --skipSerial                  # Kotlin vs Java kernels per device
+```
+
+`--compareJava` (`-Dtornado.kotlin.benchmarks.compareJava=True`) runs the Java benchmark of the same name, with
+the same arguments, after each Kotlin one. `--kotlin` runs the default sizes only (not `--medium`, `--full` or
+`--jmh`).
 
 ## License
 

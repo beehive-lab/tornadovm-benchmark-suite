@@ -77,6 +77,21 @@ __ENABLE_PROFILER__ = " --enableProfiler "
 ## ========================================================================================
 ## Include here benchmarks to run
 ## ========================================================================================
+## Kotlin benchmarks (kotlin/): built separately against a TornadoVM built with `make KOTLIN=1`.
+## Selected with --kotlin; --compareJava also runs the Java benchmark of the same name.
+__KOTLIN_JAR__ = os.path.join(__SUITE_HOME__, "kotlin", "target", "tornadovm-benchmark-suite-kotlin.jar")
+__KOTLIN_RUNNER__ = " -m tornado.kotlin.benchmarks/uk.ac.manchester.tornado.kotlin.benchmarks.KotlinBenchmarkRunner "
+__KOTLIN_COMPARE_JAVA__ = " -Dtornado.kotlin.benchmarks.compareJava=True "
+__KOTLIN_BENCHMARKS__ = [
+    "saxpy",
+    "sgemm",
+    "blackscholes",
+    "nbody",
+    "mandelbrot",
+    "dft",
+    "montecarlo",
+]
+
 __BENCHMARKS__ = [
     "saxpy",
     "addImage",
@@ -210,6 +225,8 @@ def composeAllOptions(args):
         tornado_options = tornado_options + __ENABLE_PROFILER__ + args.profiler + " "
     if args.jvmFlags != None:
         jvm_options = jvm_options + args.jvmFlags + " "
+    if args.kotlin and args.compare_java:
+        jvm_options = jvm_options + __KOTLIN_COMPARE_JAVA__ + " "
     return jvm_options, tornado_options
 
 
@@ -323,6 +340,20 @@ def runDefaultSizePerBenchmark(args):
 def parseArguments():
     parser = argparse.ArgumentParser(
         description="""Tool to execute benchmarks in TornadoVM. With no options, it runs all benchmarks with the default size"""
+    )
+    parser.add_argument(
+        "--kotlin",
+        action="store_true",
+        dest="kotlin",
+        default=False,
+        help="Run the Kotlin benchmarks (kotlin/, see README.md; needs a TornadoVM built with make KOTLIN=1)",
+    )
+    parser.add_argument(
+        "--compareJava",
+        action="store_true",
+        dest="compare_java",
+        default=False,
+        help="With --kotlin: also run the Java benchmark of the same name, for comparison",
     )
     parser.add_argument(
         "--validate",
@@ -441,9 +472,33 @@ def checkSetup():
         sys.exit(1)
 
 
+def useKotlinBenchmarks():
+    """ Switch the default-size run over to the Kotlin benchmarks. """
+    if not os.path.isfile(__KOTLIN_JAR__):
+        print("[ERROR] " + __KOTLIN_JAR__ + " not found. Build the Kotlin benchmarks first (see README.md):")
+        print("        mvn install && mvn -f kotlin/pom.xml package -Dtornadovm.version=<version of a TornadoVM built with make KOTLIN=1>")
+        sys.exit(1)
+    jars = os.path.join(os.environ["TORNADOVM_HOME"], "share", "java", "tornado")
+    if not any(f.startswith("tornado-kotlin-api") for f in os.listdir(jars)):
+        print("[ERROR] This TornadoVM SDK has no Kotlin support. Build TornadoVM with: make KOTLIN=1 BACKEND=<backends>")
+        sys.exit(1)
+    global __RUNNER__, __BENCHMARKS__, __TORNADO_COMMAND__
+    __RUNNER__ = __KOTLIN_RUNNER__
+    __BENCHMARKS__ = __KOTLIN_BENCHMARKS__
+    __TORNADO_COMMAND__ = "tornado --module-path " + __SUITE_JAR__ + os.pathsep + __SUITE_LIB__ + os.pathsep + __KOTLIN_JAR__ + " "
+
+
 def main():
     args = parseArguments()
     checkSetup()
+    if args.compare_java and not args.kotlin:
+        print("[ERROR] --compareJava is only available with --kotlin")
+        sys.exit(1)
+    if args.kotlin:
+        if args.full or args.medium or args.jmh:
+            print("[ERROR] --kotlin runs the default size of each benchmark (optionally --benchmark <name>)")
+            sys.exit(1)
+        useKotlinBenchmarks()
     global ITERATIONS
     if args.iterations > 0:
         ITERATIONS = args.iterations
