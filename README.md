@@ -65,8 +65,8 @@ echo $TORNADOVM_HOME
 tornado --devices
 ```
 
-If your `JAVA_HOME` is a JDK 22 or newer, install the `7.2.0-jdk22plus-<backend>` build instead and build the
-suite with `-Pjdk22plus` in the next step.
+If your `JAVA_HOME` is a JDK 22 or newer, install the `7.2.0-jdk22plus-<backend>` build instead. The build in the
+next step picks the matching TornadoVM API (`7.2.0-jdk21` or `7.2.0-jdk22plus`) from the JDK that runs Maven.
 
 ## 2. Build the suite
 
@@ -75,7 +75,7 @@ You need Maven 3.9+.
 ```bash
 git clone https://github.com/beehive-lab/tornadovm-benchmark-suite.git
 cd tornadovm-benchmark-suite
-mvn package            # for a 7.2.0-jdk22plus SDK: mvn package -Pjdk22plus
+mvn package
 ```
 
 This produces:
@@ -84,8 +84,8 @@ This produces:
 - `target/lib/`: the run-time dependencies the TornadoVM SDK does not ship
 - `target/jmhbenchmarks.jar`: the same benchmarks as a [JMH](https://github.com/openjdk/jmh) runner
 
-The TornadoVM API comes from the SDK at run time; the version in `pom.xml` (`tornadovm.version`) must match the
-SDK you installed.
+The TornadoVM API comes from the SDK at run time; the version in `pom.xml` (`tornadovm.base.version`) and the JDK
+running Maven must match the SDK you installed.
 
 ## 3. Run
 
@@ -182,6 +182,25 @@ sizes (median speedup over Java):
 | `blackscholes` | ~0.85x |
 
 Use `--medium` or `--full` to see how the speedup grows with the data size.
+
+## Smoke test
+
+`bin/smoke-test.sh` runs every benchmark once at a small size, with validation, and fails if one of them throws,
+does not run on a TornadoVM device or validates false (a double-precision benchmark on a device without FP64 is
+reported as skipped). It writes the logs and a summary table to `benchmarks_results/smoke/`.
+
+```bash
+bin/smoke-test.sh               # all benchmarks
+bin/smoke-test.sh sgemm nbody   # only these
+```
+
+## New TornadoVM releases
+
+When TornadoVM publishes a release, its release pipeline dispatches a `tornadovm-release` event to this repository.
+[`bump-tornadovm-version.yml`](.github/workflows/bump-tornadovm-version.yml) then sets the new version with
+`bin/set-tornadovm-version.sh`, builds the suite against it on JDK 21 and JDK 25, runs `bin/smoke-test.sh` on the
+release's OpenCL SDKs over PoCL (OpenCL on the CI runner's CPU), and opens a pull request with the results. To run
+it by hand, dispatch the workflow from the Actions tab with a version.
 
 ## License
 

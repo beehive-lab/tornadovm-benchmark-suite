@@ -1,0 +1,199 @@
+name: Bump TornadoVM version
+
+# Listens for the release-complete signal dispatched by beehive-lab/TornadoVM's release
+# pipeline (publish-archives-to-sdkman.yml's notify-site job) once a new TornadoVM version is
+# fully published (Maven Central + SDKMAN). Bumps tornadovm.base.version in pom.xml, builds the
+# suite against the published Maven Central coordinates on both JDK lines, runs every benchmark
+# once at a small size on the matching TornadoVM SDK from SDKMAN, and opens a PR with the
+# results. It never pushes to the default branch.
+#
+# The benchmarks run on the OpenCL backend over PoCL, an OpenCL implementation for the runner's
+# CPU: GitHub-hosted runners have no GPU. This checks that the release builds, JIT-compiles and
+# runs every kernel with correct results; the times are not meaningful.
+#
+# Dispatching it by hand with the version pom.xml already has runs the build and the benchmarks
+# without opening a PR, which is a way to re-check the current release.
+
+on:
+  repository_dispatch:
+    types: [tornadovm-release]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'TornadoVM version to bump to, without a "v" prefix (e.g. 7.3.0).'
+        required: true
+        type: string
+
+concurrency:
+  group: bump-tornadovm-${{ github.event.client_payload.version || inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      changed: ${{ steps.resolve.outputs.changed }}
+      branch: ${{ steps.resolve.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve target version and check if a bump is needed
+        id: resolve
+        env:
+          REQUESTED: ${{ github.event.client_payload.version || inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${REQUESTED#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be X.Y.Z (got '$VERSION')."
+            exit 1
+          fi
+          CURRENT=$(sed -n 's:.*<tornadovm\.base\.version>\([0-9.]*\)</tornadovm\.base\.version>.*:\1:p' pom.xml | head -1)
+          echo "Current TornadoVM version: '${CURRENT:-none}' — target: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "branch=bump-tornadovm-$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "$CURRENT" = "$VERSION" ]; then
+            echo "Already at $VERSION — the benchmarks still run, but no PR is opened."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  smoke-test:
+    needs: resolve-version
+    name: Build and run (JDK ${{ matrix.jdk }}, ${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The pom picks the TornadoVM coordinate from the running JDK: tornado-api:<version>-jdk21
+        # on 21, <version>-jdk22plus on 22+. Each runs on the SDK of the same line.
+        include:
+          - jdk: 21
+            sdk: jdk21-opencl
+          - jdk: 25
+            sdk: jdk22plus-opencl
+    env:
+      VERSION: ${{ needs.resolve-version.outputs.version }}
+      SMOKE_LOG_DIR: ${{ github.workspace }}/benchmarks_results/smoke
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+
+      - name: Set tornadovm.base.version (working copy only — committed later by open-pr)
+        run: bin/set-tornadovm-version.sh "$VERSION"
+
+      # An EMPTY local repository: the coordinates must come from Maven Central. A release that
+      # lacks an API the benchmarks use fails here as a compile error.
+      - name: Build against TornadoVM ${{ needs.resolve-version.outputs.version }} (JDK ${{ matrix.jdk }})
+        run: |
+          set -euo pipefail
+          REPO=$(mktemp -d)
+          mvn -B -Dmaven.repo.local="$REPO" clean package
+          echo "Built against tornado-api:$(mvn -B -q -Dmaven.repo.local="$REPO" help:evaluate -Dexpression=tornadovm.version -DforceStdout)"
+
+      - name: Install PoCL (OpenCL on the CPU)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q pocl-opencl-icd ocl-icd-libopencl1 clinfo
+          clinfo -l
+
+      - name: Install TornadoVM ${{ needs.resolve-version.outputs.version }}-${{ matrix.sdk }} with SDKMAN!
+        env:
+          SDK_ID: ${{ needs.resolve-version.outputs.version }}-${{ matrix.sdk }}
+        run: |
+          set -eo pipefail
+          curl -s "https://get.sdkman.io?rcupdate=false" | bash
+          sed -i 's/^sdkman_auto_answer=.*/sdkman_auto_answer=true/' "$HOME/.sdkman/etc/config"
+          source "$HOME/.sdkman/bin/sdkman-init.sh"
+          sdk install tornadovm "$SDK_ID"
+          TORNADOVM_HOME="$HOME/.sdkman/candidates/tornadovm/$SDK_ID"
+          echo "TORNADOVM_HOME=$TORNADOVM_HOME" >> "$GITHUB_ENV"
+          echo "$TORNADOVM_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: List TornadoVM devices
+        run: |
+          set -euo pipefail
+          tornado --version || true
+          tornado --devices | tee devices.txt
+          if ! grep -q 'Tornado device=' devices.txt; then
+            echo "::error::TornadoVM found no OpenCL device."
+            exit 1
+          fi
+
+      - name: Run the benchmarks at small sizes
+        run: bin/smoke-test.sh
+
+      - name: Write the job summary
+        if: always()
+        run: |
+          {
+            echo "### TornadoVM ${VERSION}-${{ matrix.sdk }} on JDK ${{ matrix.jdk }}"
+            echo
+            cat "$SMOKE_LOG_DIR/summary.md" 2>/dev/null || echo "The benchmarks did not run; see the job log."
+          } | tee summary-jdk${{ matrix.jdk }}.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-jdk${{ matrix.jdk }}
+          path: |
+            summary-jdk${{ matrix.jdk }}.md
+            benchmarks_results/smoke/
+          if-no-files-found: ignore
+
+  open-pr:
+    needs: [resolve-version, smoke-test]
+    if: needs.resolve-version.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply version bump
+        run: bin/set-tornadovm-version.sh "${{ needs.resolve-version.outputs.version }}"
+
+      - name: Collect the benchmark results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: smoke-jdk*
+          path: ${{ runner.temp }}/smoke
+
+      - name: Compose the PR body
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "Automated: a new TornadoVM release was published."
+            echo
+            echo "Sets \`tornadovm.base.version\` in \`pom.xml\` to \`$VERSION\` and updates the install and build instructions in the README."
+            echo
+            echo "Verified in CI ([run]($RUN_URL)): with an empty local Maven repository, the suite builds against \`tornado-api:$VERSION-jdk21\` (JDK 21) and \`tornado-api:$VERSION-jdk22plus\` (JDK 25), and every benchmark runs once at a small size, with validation, on the \`$VERSION-jdk21-opencl\` and \`$VERSION-jdk22plus-opencl\` SDKs from SDKMAN! over PoCL (OpenCL on the runner's CPU). The times below come from a shared CI runner and are not meaningful."
+            echo
+            cat "$RUNNER_TEMP"/smoke/*/summary-jdk*.md
+            echo
+            echo "Not covered: GPU backends (CUDA/PTX, Metal, SPIR-V) and the example speedups in the README, which were measured with an earlier release."
+          } > "$RUNNER_TEMP/pr-body.md"
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v6
+        with:
+          commit-message: "Build against TornadoVM ${{ needs.resolve-version.outputs.version }}"
+          branch: ${{ needs.resolve-version.outputs.branch }}
+          delete-branch: true
+          title: "Build against TornadoVM ${{ needs.resolve-version.outputs.version }}"
+          body-path: ${{ runner.temp }}/pr-body.md
+          labels: dependencies
