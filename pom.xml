@@ -21,8 +21,12 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- TornadoVM release to build against. It must match the TornadoVM SDK used to run the
-             benchmarks: 7.2.0-jdk21 for a JDK 21 SDK, 7.2.0-jdk22plus for a JDK 22+ SDK. -->
-        <tornadovm.version>7.2.0-jdk21</tornadovm.version>
+             benchmarks. The JDK line is picked from the JDK running Maven (see the jdk21 and
+             jdk22plus profiles): <version>-jdk21 on JDK 21, <version>-jdk22plus on JDK 22+.
+             .github/workflows/bump-tornadovm-version.yml bumps tornadovm.base.version when
+             TornadoVM publishes a new release. -->
+        <tornadovm.base.version>7.2.0</tornadovm.base.version>
+        <tornadovm.version>${tornadovm.base.version}-jdk21</tornadovm.version>
         <java.version>21</java.version>
         <jmh.version>1.29</jmh.version>
     </properties>
@@ -60,10 +64,36 @@
 
     <profiles>
         <profile>
-            <!-- mvn package -Pjdk22plus: build against the JDK 22+ TornadoVM release. -->
+            <!-- JDK 21: the jdk21 TornadoVM API uses the Foreign Function & Memory API, a preview
+                 feature in 21, so the benchmarks must be compiled with preview features enabled. -->
+            <id>jdk21</id>
+            <activation>
+                <jdk>21</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <compilerArgs>
+                                <arg>--enable-preview</arg>
+                            </compilerArgs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <!-- JDK 22+: build against the jdk22plus TornadoVM release, where the FFM API is final.
+                 javac rejects enable-preview together with release 21 on a newer JDK, so it is
+                 not passed here. -->
             <id>jdk22plus</id>
+            <activation>
+                <jdk>[22,)</jdk>
+            </activation>
             <properties>
-                <tornadovm.version>7.2.0-jdk22plus</tornadovm.version>
+                <tornadovm.version>${tornadovm.base.version}-jdk22plus</tornadovm.version>
             </properties>
         </profile>
     </profiles>
@@ -85,9 +115,6 @@
                             <version>${jmh.version}</version>
                         </path>
                     </annotationProcessorPaths>
-                    <compilerArgs>
-                        <arg>--enable-preview</arg>
-                    </compilerArgs>
                 </configuration>
             </plugin>
             <plugin>
