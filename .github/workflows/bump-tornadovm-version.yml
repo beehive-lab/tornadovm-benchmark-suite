@@ -7,9 +7,17 @@ name: Bump TornadoVM version
 # once at a small size on the matching TornadoVM SDK from SDKMAN, and opens a PR with the
 # results. It never pushes to the default branch.
 #
-# The benchmarks run on the OpenCL backend over PoCL, an OpenCL implementation for the runner's
-# CPU: GitHub-hosted runners have no GPU. This checks that the release builds, JIT-compiles and
-# runs every kernel with correct results; the times are not meaningful.
+# smoke-test runs the benchmarks on the OpenCL backend over PoCL, an OpenCL implementation for
+# the runner's CPU: GitHub-hosted runners have no GPU. This checks that the release builds,
+# JIT-compiles and runs every kernel with correct results; the times are not meaningful.
+#
+# gpu-smoke-test runs them again on a self-hosted runner with an NVIDIA GPU, labeled
+# [self-hosted, Linux, X64, nvidia-gpu], with the release's "full" SDK: every benchmark runs on
+# each device TornadoVM finds, i.e. the GPU through both the CUDA (PTX) and OpenCL backends. The
+# runner needs an NVIDIA driver that supports CUDA 13 (R580+), curl, zip and unzip; the JDK comes
+# from actions/setup-java and the SDK from SDKMAN!, installed in the runner's tool cache. The PR
+# waits for this job, so it stays queued while the GPU runner is offline; dispatch by hand with
+# gpu unchecked to skip it.
 #
 # Dispatching it by hand with the version pom.xml already has runs the build and the benchmarks
 # without opening a PR, which is a way to re-check the current release.
@@ -23,6 +31,11 @@ on:
         description: 'TornadoVM version to bump to, without a "v" prefix (e.g. 7.3.0).'
         required: true
         type: string
+      gpu:
+        description: 'Also run the benchmarks on the self-hosted NVIDIA GPU runner.'
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: bump-tornadovm-${{ github.event.client_payload.version || inputs.version }}
@@ -139,21 +152,123 @@ jobs:
             echo "### TornadoVM ${VERSION}-${{ matrix.sdk }} on JDK ${{ matrix.jdk }}"
             echo
             cat "$SMOKE_LOG_DIR/summary.md" 2>/dev/null || echo "The benchmarks did not run; see the job log."
-          } | tee summary-jdk${{ matrix.jdk }}.md >> "$GITHUB_STEP_SUMMARY"
+          } | tee summary-cpu-jdk${{ matrix.jdk }}.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-jdk${{ matrix.jdk }}
+          name: smoke-cpu-jdk${{ matrix.jdk }}
           path: |
-            summary-jdk${{ matrix.jdk }}.md
+            summary-cpu-jdk${{ matrix.jdk }}.md
+            benchmarks_results/smoke/
+          if-no-files-found: ignore
+
+  gpu-smoke-test:
+    needs: resolve-version
+    if: github.event_name == 'repository_dispatch' || inputs.gpu
+    name: GPU build and run (JDK ${{ matrix.jdk }}, ${{ matrix.sdk }})
+    runs-on: [self-hosted, Linux, X64, nvidia-gpu]
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - jdk: 21
+            sdk: jdk21-full
+          - jdk: 25
+            sdk: jdk22plus-full
+    env:
+      VERSION: ${{ needs.resolve-version.outputs.version }}
+      SMOKE_LOG_DIR: ${{ github.workspace }}/benchmarks_results/smoke
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+
+      - name: Set tornadovm.base.version (working copy only — committed later by open-pr)
+        run: bin/set-tornadovm-version.sh "$VERSION"
+
+      - name: Show the GPU
+        run: nvidia-smi
+
+      # SDKMAN! lives in the runner's tool cache rather than the runner user's home, so it does
+      # not touch anything else on the machine, and SDKs stay installed between runs. It also
+      # provides Maven, which a self-hosted runner may not have.
+      - name: Install Maven and TornadoVM ${{ needs.resolve-version.outputs.version }}-${{ matrix.sdk }} with SDKMAN!
+        env:
+          SDK_ID: ${{ needs.resolve-version.outputs.version }}-${{ matrix.sdk }}
+          MAVEN_VERSION: 3.9.11
+        run: |
+          set -eo pipefail
+          export SDKMAN_DIR="$RUNNER_TOOL_CACHE/sdkman"
+          if [ ! -f "$SDKMAN_DIR/bin/sdkman-init.sh" ]; then
+            curl -s "https://get.sdkman.io?rcupdate=false" | bash
+          fi
+          sed -i 's/^sdkman_auto_answer=.*/sdkman_auto_answer=true/' "$SDKMAN_DIR/etc/config"
+          source "$SDKMAN_DIR/bin/sdkman-init.sh"
+          MAVEN_HOME="$SDKMAN_DIR/candidates/maven/$MAVEN_VERSION"
+          if [ ! -d "$MAVEN_HOME" ]; then
+            sdk install maven "$MAVEN_VERSION"
+          fi
+          TORNADOVM_HOME="$SDKMAN_DIR/candidates/tornadovm/$SDK_ID"
+          if [ ! -d "$TORNADOVM_HOME" ]; then
+            sdk install tornadovm "$SDK_ID"
+          fi
+          echo "TORNADOVM_HOME=$TORNADOVM_HOME" >> "$GITHUB_ENV"
+          echo "$MAVEN_HOME/bin" >> "$GITHUB_PATH"
+          echo "$TORNADOVM_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Build against TornadoVM ${{ needs.resolve-version.outputs.version }} (JDK ${{ matrix.jdk }})
+        run: |
+          set -euo pipefail
+          REPO=$(mktemp -d)
+          trap 'rm -rf "$REPO"' EXIT
+          mvn -B -Dmaven.repo.local="$REPO" clean package
+
+      - name: List TornadoVM devices
+        run: |
+          set -euo pipefail
+          tornado --version || true
+          tornado --devices | tee devices.txt
+          if ! grep -qi 'NVIDIA' devices.txt; then
+            echo "::error::TornadoVM found no NVIDIA device."
+            exit 1
+          fi
+
+      - name: Run the benchmarks at small sizes
+        run: bin/smoke-test.sh
+
+      - name: Write the job summary
+        if: always()
+        run: |
+          {
+            echo "### TornadoVM ${VERSION}-${{ matrix.sdk }} on JDK ${{ matrix.jdk }}, NVIDIA GPU"
+            echo
+            cat "$SMOKE_LOG_DIR/summary.md" 2>/dev/null || echo "The benchmarks did not run; see the job log."
+          } | tee summary-gpu-jdk${{ matrix.jdk }}.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-gpu-jdk${{ matrix.jdk }}
+          path: |
+            summary-gpu-jdk${{ matrix.jdk }}.md
             benchmarks_results/smoke/
           if-no-files-found: ignore
 
   open-pr:
-    needs: [resolve-version, smoke-test]
-    if: needs.resolve-version.outputs.changed == 'true'
+    needs: [resolve-version, smoke-test, gpu-smoke-test]
+    # always(): a gpu-smoke-test skipped on purpose (gpu unchecked) must not skip the PR.
+    if: >
+      always() &&
+      needs.resolve-version.outputs.changed == 'true' &&
+      needs.smoke-test.result == 'success' &&
+      (needs.gpu-smoke-test.result == 'success' || needs.gpu-smoke-test.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -168,12 +283,13 @@ jobs:
       - name: Collect the benchmark results
         uses: actions/download-artifact@v4
         with:
-          pattern: smoke-jdk*
+          pattern: smoke-*
           path: ${{ runner.temp }}/smoke
 
       - name: Compose the PR body
         env:
           VERSION: ${{ needs.resolve-version.outputs.version }}
+          GPU_RESULT: ${{ needs.gpu-smoke-test.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
@@ -181,11 +297,17 @@ jobs:
             echo
             echo "Sets \`tornadovm.base.version\` in \`pom.xml\` to \`$VERSION\` and updates the install and build instructions in the README."
             echo
-            echo "Verified in CI ([run]($RUN_URL)): with an empty local Maven repository, the suite builds against \`tornado-api:$VERSION-jdk21\` (JDK 21) and \`tornado-api:$VERSION-jdk22plus\` (JDK 25), and every benchmark runs once at a small size, with validation, on the \`$VERSION-jdk21-opencl\` and \`$VERSION-jdk22plus-opencl\` SDKs from SDKMAN! over PoCL (OpenCL on the runner's CPU). The times below come from a shared CI runner and are not meaningful."
+            echo "Verified in CI ([run]($RUN_URL)): with an empty local Maven repository, the suite builds against \`tornado-api:$VERSION-jdk21\` (JDK 21) and \`tornado-api:$VERSION-jdk22plus\` (JDK 25), and every benchmark runs once at a small size, with validation, on the \`$VERSION-jdk21-opencl\` and \`$VERSION-jdk22plus-opencl\` SDKs from SDKMAN! over PoCL (OpenCL on the runner's CPU). The CPU times come from a shared CI runner and are not meaningful."
             echo
-            cat "$RUNNER_TEMP"/smoke/*/summary-jdk*.md
+            if [ "$GPU_RESULT" = "success" ]; then
+              echo "On the self-hosted NVIDIA GPU runner, every benchmark also runs on the \`$VERSION-jdk21-full\` and \`$VERSION-jdk22plus-full\` SDKs, on each device TornadoVM finds (CUDA/PTX and OpenCL)."
+            else
+              echo "The NVIDIA GPU run was skipped for this run."
+            fi
             echo
-            echo "Not covered: GPU backends (CUDA/PTX, Metal, SPIR-V) and the example speedups in the README, which were measured with an earlier release."
+            cat "$RUNNER_TEMP"/smoke/*/summary-*.md
+            echo
+            echo "Not covered: Metal, SPIR-V, and the example speedups in the README, which were measured with an earlier release."
           } > "$RUNNER_TEMP/pr-body.md"
 
       - name: Open pull request
