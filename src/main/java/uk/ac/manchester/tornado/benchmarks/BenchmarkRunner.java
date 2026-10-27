@@ -166,6 +166,8 @@ public abstract class BenchmarkRunner {
                 } else {
                     redirectOutputToFile(stringBuilder.toString());
                 }
+                // Each device prints only its own result.
+                stringBuilder.setLength(0);
             }
         }
     }
@@ -195,6 +197,8 @@ public abstract class BenchmarkRunner {
             } else {
                 redirectOutputToFile(stringBuilder.toString());
             }
+            // Each device prints only its own result.
+            stringBuilder.setLength(0);
         }
     }
 
