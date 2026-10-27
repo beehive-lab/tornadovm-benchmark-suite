@@ -34,6 +34,8 @@ import uk.ac.manchester.tornado.benchmarks.ComputeKernels;
  * </code>
  */
 public class MandelbrotTornado extends BenchmarkDriver {
+    private static final double MAX_MISMATCH_RATIO = 0.01;
+
     int size;
     ShortArray output;
 
@@ -63,7 +65,6 @@ public class MandelbrotTornado extends BenchmarkDriver {
 
     @Override
     public boolean validate(TornadoDevice device) {
-        boolean val = true;
         ShortArray result = new ShortArray(size * size);
 
         executionPlan.withDevice(device).execute();
@@ -71,13 +72,18 @@ public class MandelbrotTornado extends BenchmarkDriver {
 
         ComputeKernels.mandelbrot(size, result);
 
-        for (int i = 0; i < size; i++) {
-            for (int j = 0; j < size; j++) {
-                if (Math.abs(output.get(i * size + j) - result.get(i * size + j)) > 0.01) {
-                    val = false;
-                    break;
-                }
+        // A pixel near the edge of the set takes up to 10000 chaotic iterations to escape, so a
+        // single rounding difference between the device and the JVM (e.g. a fused multiply-add)
+        // can change its value completely. Allow a small fraction of the pixels to differ.
+        int mismatches = 0;
+        for (int i = 0; i < size * size; i++) {
+            if (output.get(i) != result.get(i)) {
+                mismatches++;
             }
+        }
+        boolean val = mismatches <= MAX_MISMATCH_RATIO * size * size;
+        if (mismatches > 0) {
+            System.out.printf("Mandelbrot: %d of %d pixels differ from the Java result%n", mismatches, size * size);
         }
         System.out.printf("Number validation: " + val + "\n");
         return val;
