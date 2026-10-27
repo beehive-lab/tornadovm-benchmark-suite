@@ -199,8 +199,9 @@ bin/smoke-test.sh sgemm nbody   # only these
 When TornadoVM publishes a release, its release pipeline dispatches a `tornadovm-release` event to this repository.
 [`bump-tornadovm-version.yml`](.github/workflows/bump-tornadovm-version.yml) then sets the new version with
 `bin/set-tornadovm-version.sh`, builds the suite against it on JDK 21 and JDK 25, runs `bin/smoke-test.sh` on the
-release's OpenCL SDKs over PoCL (OpenCL on the CI runner's CPU), and opens a pull request with the results. To run
-it by hand, dispatch the workflow from the Actions tab with a version.
+release's OpenCL SDKs over PoCL (OpenCL on the CI runner's CPU) and on its `full` SDKs on a self-hosted NVIDIA GPU
+runner (CUDA/PTX and OpenCL), and opens a pull request with the results. To run it by hand, dispatch the workflow
+from the Actions tab with a version; uncheck `gpu` to skip the GPU runner.
 
 ## License
 

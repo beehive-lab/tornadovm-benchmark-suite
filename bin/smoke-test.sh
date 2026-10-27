@@ -83,8 +83,9 @@ for entry in "${SMALL_SIZES[@]}"; do
   grep -qiE '^Performance: .*=NaN' "$log" && reasons+=("NaN time")
   grep -qiE 'Number validation: (false|.* vs )|Is correct\?: false' "$log" && reasons+=("validation failed")
 
-  device=$(echo "$device_lines" | sed -n 's/.*deviceName=\(.*\)$/\1/p' | head -1)
-  speedup=$(echo "$device_lines" | sed -n 's/.*speedupMedian=\([^,]*\),.*/\1/p' | head -1)
+  # One entry per device, joined with <br> so each benchmark stays one table row.
+  device=$(echo "$device_lines" | sed -n 's/.*device=\([0-9]*:[0-9]*\),.*deviceName=\(.*\)$/\1\2/p' | awk 'NR > 1 { printf "<br>" } { printf "%s", $0 }')
+  speedup=$(echo "$device_lines" | sed -n 's/.*speedupMedian=\([^,]*\),.*/\1/p' | awk 'NR > 1 { printf "<br>" } { printf "%.2f", $0 }')
   if grep -q 'TornadoDeviceFP64NotSupported' "$log"; then
     # A double-precision kernel on a device without FP64 (e.g. Apple GPUs): not a TornadoVM bug.
     result="skipped: the device does not support FP64"
