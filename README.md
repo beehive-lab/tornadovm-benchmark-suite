@@ -48,14 +48,14 @@ sdk list java
 sdk install java <21.x identifier>
 ```
 
-Install the latest TornadoVM release, **8.0.0**, built for JDK 21, with the backend for your hardware:
+Install the latest TornadoVM release, **8.1.0**, built for JDK 21, with the backend for your hardware:
 
 | Your hardware | Command |
 |---|---|
-| Apple Silicon (M1-M4) | `sdk install tornadovm 8.0.0-jdk21-metal` |
-| NVIDIA GPU (Linux) | `sdk install tornadovm 8.0.0-jdk21-cuda` |
-| Any OpenCL device: NVIDIA / AMD / Intel GPUs, multi-core CPUs (Linux, macOS) | `sdk install tornadovm 8.0.0-jdk21-opencl` |
-| Everything above (Linux) | `sdk install tornadovm 8.0.0-jdk21-full` |
+| Apple Silicon (M1-M4) | `sdk install tornadovm 8.1.0-jdk21-metal` |
+| NVIDIA GPU (Linux) | `sdk install tornadovm 8.1.0-jdk21-cuda` |
+| Any OpenCL device: NVIDIA / AMD / Intel GPUs, multi-core CPUs (Linux, macOS) | `sdk install tornadovm 8.1.0-jdk21-opencl` |
+| Everything above (Linux) | `sdk install tornadovm 8.1.0-jdk21-full` |
 
 SDKMAN! sets `TORNADOVM_HOME` and puts the `tornado` launcher on your `PATH`. Check that TornadoVM sees your
 accelerator:
@@ -65,8 +65,8 @@ echo $TORNADOVM_HOME
 tornado --devices
 ```
 
-If your `JAVA_HOME` is a JDK 22 or newer, install the `8.0.0-jdk22plus-<backend>` build instead. The build in the
-next step picks the matching TornadoVM API (`8.0.0-jdk21` or `8.0.0-jdk22plus`) from the JDK that runs Maven.
+If your `JAVA_HOME` is a JDK 22 or newer, install the `8.1.0-jdk22plus-<backend>` build instead. The build in the
+next step picks the matching TornadoVM API (`8.1.0-jdk21` or `8.1.0-jdk22plus`) from the JDK that runs Maven.
 
 ## 2. Build the suite
 
