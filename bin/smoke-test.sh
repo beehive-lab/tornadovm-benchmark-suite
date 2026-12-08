@@ -92,8 +92,8 @@ for entry in "${SMALL_SIZES[@]}"; do
 
   # One entry per device, joined with <br> so each benchmark stays one table row.
   device=$(echo "$device_lines" | sed -n 's/.*device=\([0-9]*:[0-9]*\),.*deviceName= *\(.*\)$/\1 \2/p' \
-    | awk -v backends="$BACKENDS" '
-        BEGIN { n = split(backends, rows, "\n"); for (i = 1; i <= n; i++) { split(rows[i], f, " "); backend[f[1]] = f[2] } }
+    | BACKENDS="$BACKENDS" awk '
+        BEGIN { n = split(ENVIRON["BACKENDS"], rows, "\n"); for (i = 1; i <= n; i++) { split(rows[i], f, " "); backend[f[1]] = f[2] } }
         { id = $1; sub(/^[^ ]* /, ""); printf "%s%s %s%s", (NR > 1 ? "<br>" : ""), id, (id in backend ? "(" backend[id] ") " : ""), $0 }')
   speedup=$(echo "$device_lines" | sed -n 's/.*speedupMedian=\([^,]*\),.*/\1/p' | awk 'NR > 1 { printf "<br>" } { printf "%.2f", $0 }')
   if grep -q 'TornadoDeviceFP64NotSupported' "$log"; then
