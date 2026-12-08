@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TornadoVM Benchmark Suite: performance across TornadoVM releases</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root {
+      --bg: #ffffff; --panel: #f6f8fa; --border: #d0d7de; --text: #1f2328; --muted: #59636e;
+      --grid: #e6e9ed; --accent: #0969da; --fail: #cf222e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e;
+        --grid: #21262d; --accent: #4493f8; --fail: #f85149;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 2rem clamp(1rem, 3vw, 2.5rem) 3rem; background: var(--bg); color: var(--text);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+    .lede { color: var(--muted); margin: 0 0 1.5rem; max-width: 70rem; }
+    a { color: var(--accent); }
+    code { font: 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .controls { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; align-items: flex-end; margin-bottom: 1rem; }
+    .control { display: flex; flex-direction: column; gap: .3rem; }
+    .control label { font-size: .75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    select {
+      padding: .4rem .6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--panel);
+      color: var(--text); font: inherit; font-size: .9rem; min-width: 11rem;
+    }
+    .context { color: var(--muted); font-size: .85rem; margin: 0 0 1.25rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); gap: 1rem; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: .75rem .75rem .5rem; min-width: 0; }
+    .card h2 { font-size: 1rem; margin: 0 .25rem; display: flex; justify-content: space-between; gap: 1rem; }
+    .card h2 code { color: var(--muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chart { height: 300px; }
+    .failures { color: var(--fail); font-size: .8rem; margin: .25rem .25rem 0; }
+    .empty { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 3rem; text-align: center; color: var(--muted); }
+    footer { color: var(--muted); font-size: .8rem; margin-top: 2rem; }
+  </style>
+</head>
+<body>
+  <h1>Performance across TornadoVM releases</h1>
+  <p class="lede">
+    Each point is one benchmark of the <a href="https://github.com/beehive-lab/tornadovm-benchmark-suite">TornadoVM
+    Benchmark Suite</a> run on one TornadoVM release on the same machine, at the sizes of
+    <code>SMOKE_SIZES=history bin/smoke-test.sh</code> (each benchmark's default size, with fewer iterations where Java is slow). A new point
+    is added by the workflow that tests each TornadoVM release. Hover a point for its numbers, and click it to open the
+    CI run that measured it.
+  </p>
+
+  <div class="controls">
+    <div class="control"><label for="runner">Machine</label><select id="runner"></select></div>
+    <div class="control"><label for="metric">Metric</label>
+      <select id="metric">
+        <option value="median_ns">Median time</option>
+        <option value="best_ns">Best time</option>
+        <option value="average_ns">Average time</option>
+        <option value="first_iteration_ns">First iteration (includes JIT compilation)</option>
+        <option value="speedup_median">Speedup over Java (median)</option>
+      </select>
+    </div>
+    <div class="control"><label for="scale">Scale</label>
+      <select id="scale">
+        <option value="absolute">Absolute</option>
+        <option value="relative">Relative to the oldest release</option>
+      </select>
+    </div>
+    <div class="control"><label for="backend">Backend</label><select id="backend"></select></div>
+    <div class="control"><label for="jdk">TornadoVM build</label><select id="jdk"></select></div>
+  </div>
+  <p class="context" id="context"></p>
+
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>No performance history yet.</div>
+
+  <footer>Data: <a href="perf-history.jsonl"><code>perf-history.jsonl</code></a>, written by
+    <code>bin/perf-history.py</code>.</footer>
+
+  <script>
+    const REPO = 'beehive-lab/tornadovm-benchmark-suite';
+    const METRICS = {
+      median_ns:          { label: 'Median time', unit: 'ms', time: true },
+      best_ns:            { label: 'Best time', unit: 'ms', time: true },
+      average_ns:         { label: 'Average time', unit: 'ms', time: true },
+      first_iteration_ns: { label: 'First iteration', unit: 'ms', time: true },
+      speedup_median:     { label: 'Speedup over Java', unit: '×', time: false },
+    };
+    // One colour per backend, one dash per JDK line of the TornadoVM build.
+    const BACKEND_COLORS = { PTX: '#1a7f37', OpenCL: '#0969da', SPIRV: '#8250df', Metal: '#bc4c00' };
+    const FALLBACK_COLORS = ['#bf3989', '#9a6700', '#57606a'];
+    const DASHES = ['solid', 'dash', 'dot', 'dashdot'];
+
+    const $ = id => document.getElementById(id);
+    const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const versionKey = v => v.split(/[.-]/).map(p => /^\d+$/.test(p) ? p.padStart(6, '0') : p).join('.');
+    const byVersion = (a, b) => versionKey(a).localeCompare(versionKey(b));
+    const jdkLine = sdk => (sdk.match(/jdk\d+(plus)?/) || ['?'])[0];
+    const backendOf = r => r.backend || (r.device ? `device ${r.device}` : 'no device');
+    const uniq = xs => [...new Set(xs)];
+
+    function fillSelect(id, values, { all } = {}) {
+      const sel = $(id), previous = sel.value;
+      sel.innerHTML = '';
+      const options = all ? [['all', all], ...values.map(v => [v, v])] : values.map(v => [v, v]);
+      for (const [value, text] of options) sel.add(new Option(text, value));
+      if ([...sel.options].some(o => o.value === previous)) sel.value = previous;
+    }
+
+    function formatValue(value, metric, scale) {
+      if (value == null) return '—';
+      if (scale === 'relative') return `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`;
+      if (!METRICS[metric].time) return `${value.toFixed(2)}×`;
+      return value >= 100 ? `${value.toFixed(0)} ms` : value >= 1 ? `${value.toFixed(2)} ms` : `${value.toFixed(3)} ms`;
+    }
+
+    function render(rows) {
+      const runner = $('runner').value, metric = $('metric').value, scale = $('scale').value;
+      const backend = $('backend').value, jdk = $('jdk').value;
+      const m = METRICS[metric];
+
+      const onRunner = rows.filter(r => r.runner === runner);
+      const selected = onRunner.filter(r =>
+        (backend === 'all' || backendOf(r) === backend) && (jdk === 'all' || jdkLine(r.sdk) === jdk));
+      const versions = uniq(selected.map(r => r.tornadovm)).sort(byVersion);
+
+      const devices = uniq(onRunner.filter(r => r.device_name).map(r => r.device_name));
+      const javas = uniq(onRunner.map(r => r.jdk)).sort();
+      $('context').textContent = `${runner}: ${devices.join(', ') || 'no device'} · JDK ${javas.join(', ')} · ` +
+        `${versions.length} TornadoVM release${versions.length === 1 ? '' : 's'}` +
+        (m.time ? ' · lower is better' : ' · higher is better') +
+        (scale === 'relative' ? ' · change from the oldest release each line has' : '');
+
+      const backends = uniq(onRunner.map(backendOf)).sort();
+      const jdkLines = uniq(onRunner.map(r => jdkLine(r.sdk))).sort();
+      const colorOf = b => BACKEND_COLORS[b] || FALLBACK_COLORS[backends.indexOf(b) % FALLBACK_COLORS.length];
+      const dashOf = j => DASHES[jdkLines.indexOf(j) % DASHES.length];
+
+      const grid = $('grid');
+      grid.innerHTML = '';
+      const benchmarks = uniq(selected.map(r => r.benchmark));
+      for (const name of benchmarks) {
+        const benchRows = selected.filter(r => r.benchmark === name);
+        const card = document.createElement('section');
+        card.className = 'card';
+        const params = uniq(benchRows.map(r => r.params));
+        card.innerHTML = `<h2><span>${name}</span><code title="${params.join(', ')}">${params.join(', ')}</code></h2>` +
+          '<div class="chart"></div><div class="failures"></div>';
+        grid.appendChild(card);
+
+        const traces = [];
+        const groups = {};
+        for (const r of benchRows) {
+          if (r.result !== 'pass' || r[metric] == null) continue;
+          const key = `${backendOf(r)} · ${jdkLine(r.sdk)}`;
+          (groups[key] ||= []).push(r);
+        }
+        for (const [key, group] of Object.entries(groups).sort()) {
+          // One slot per release on the chart: a release this line has no result for leaves a gap.
+          const byRelease = Object.fromEntries(group.map(r => [r.tornadovm, r]));
+          const slots = versions.map(v => byRelease[v] || null);
+          const raw = slots.map(r => r ? (m.time ? r[metric] / 1e6 : r[metric]) : null);
+          const base = raw.find(v => v != null);
+          const y = scale === 'relative' ? raw.map(v => v == null ? null : (v / base - 1) * 100) : raw;
+          const first = group[0];
+          traces.push({
+            type: 'scatter', mode: 'lines+markers', name: key, connectgaps: false,
+            x: versions, y,
+            line: { color: colorOf(backendOf(first)), dash: dashOf(jdkLine(first.sdk)), width: 2 },
+            marker: { size: 7 },
+            customdata: slots.map(r => (r && r.run_id) || ''),
+            text: slots.map((r, i) => !r ? '' :
+              `<b>${formatValue(y[i], metric, scale)}</b>` +
+              (scale === 'relative' ? ` (${formatValue(raw[i], metric, 'absolute')})` : '') +
+              `<br>TornadoVM ${r.sdk} on JDK ${r.jdk}<br>${backendOf(r)} ${r.device || ''} ${r.device_name || ''}` +
+              `<br>median ${formatValue(r.median_ns / 1e6, 'median_ns')} · first ${formatValue(r.first_iteration_ns / 1e6, 'median_ns')}` +
+              (r.cv_percent != null ? ` · CV ${r.cv_percent.toFixed(1)}%` : '') +
+              (r.java_median_ns != null ? `<br>Java median ${formatValue(r.java_median_ns / 1e6, 'median_ns')}` : '') +
+              `<br>${r.timestamp ? r.timestamp.slice(0, 10) : ''}${r.commit ? ` · suite ${r.commit.slice(0, 7)}` : ''}`),
+            hovertemplate: '%{text}<extra></extra>',
+          });
+        }
+
+        const failed = benchRows.filter(r => r.result !== 'pass');
+        if (failed.length) {
+          card.querySelector('.failures').textContent = 'Not measured: ' + failed
+            .sort((a, b) => byVersion(a.tornadovm, b.tornadovm))
+            .map(r => `${r.tornadovm} ${jdkLine(r.sdk)}${r.backend ? ' ' + r.backend : ''} (${r.detail || r.result})`).join('; ');
+        }
+
+        const chart = card.querySelector('.chart');
+        Plotly.newPlot(chart, traces, {
+          margin: { t: 10, r: 10, b: 40, l: 60 },
+          paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+          font: { color: css('--text'), size: 12 },
+          xaxis: { type: 'category', categoryorder: 'array', categoryarray: versions, gridcolor: css('--grid'), tickangle: -30 },
+          yaxis: {
+            title: { text: scale === 'relative' ? '% change' : m.unit, font: { size: 11 } },
+            gridcolor: css('--grid'), zerolinecolor: css('--border'),
+            rangemode: scale === 'relative' ? 'normal' : 'tozero',
+            ticksuffix: scale === 'relative' ? '%' : '',
+          },
+          showlegend: true,
+          legend: { orientation: 'h', y: -0.25, font: { size: 11 } },
+          hovermode: 'closest',
+          hoverlabel: { align: 'left' },
+        }, { responsive: true, displaylogo: false, modeBarButtonsToRemove: ['select2d', 'lasso2d'] });
+        chart.on('plotly_click', e => {
+          const runId = e.points[0] && e.points[0].customdata;
+          if (runId) window.open(`https://github.com/${REPO}/actions/runs/${runId}`, '_blank', 'noopener');
+        });
+      }
+      $('empty').hidden = benchmarks.length > 0;
+    }
+
+    async function main() {
+      let rows = [];
+      try {
+        const resp = await fetch('perf-history.jsonl', { cache: 'no-cache' });
+        if (resp.ok) rows = (await resp.text()).split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
+      } catch (e) {
+        console.error(e);
+      }
+      if (!rows.length) {
+        document.querySelector('.controls').hidden = true;
+        $('empty').hidden = false;
+        return;
+      }
+      fillSelect('runner', uniq(rows.map(r => r.runner)).sort());
+      const refresh = () => {
+        const onRunner = rows.filter(r => r.runner === $('runner').value);
+        fillSelect('backend', uniq(onRunner.map(backendOf)).sort(), { all: 'All backends' });
+        fillSelect('jdk', uniq(onRunner.map(r => jdkLine(r.sdk))).sort(), { all: 'Both JDK lines' });
+        render(rows);
+      };
+      $('runner').addEventListener('change', refresh);
+      for (const id of ['metric', 'scale', 'backend', 'jdk']) $(id).addEventListener('change', () => render(rows));
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render(rows));
+      refresh();
+    }
+    main();
+  </script>
+</body>
+</html>
