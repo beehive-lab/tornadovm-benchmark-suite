@@ -43,6 +43,8 @@ public class SaxpyTornado extends BenchmarkDriver {
     private FloatArray x;
     private FloatArray y;
     private final float alpha = 2f;
+    // y is an input as well as the output: y = alpha * x + y.
+    private static final float INITIAL_Y = 1f;
 
     public SaxpyTornado(int iterations, int numElements) {
         super(iterations);
@@ -57,9 +59,10 @@ public class SaxpyTornado extends BenchmarkDriver {
         for (int i = 0; i < numElements; i++) {
             x.set(i, i);
         }
+        y.init(INITIAL_Y);
 
         taskGraph = new TaskGraph("benchmark");
-        taskGraph.transferToDevice(DataTransferMode.EVERY_EXECUTION, x);
+        taskGraph.transferToDevice(DataTransferMode.EVERY_EXECUTION, x, y);
         taskGraph.task("saxpy", LinearAlgebraArrays::saxpy, alpha, x, y);
         taskGraph.transferToHost(DataTransferMode.EVERY_EXECUTION, y);
 
@@ -86,16 +89,18 @@ public class SaxpyTornado extends BenchmarkDriver {
 
     @Override
     public boolean validate(TornadoDevice device) {
-
-        final FloatArray result = new FloatArray(numElements);
+        // Start from a known y, so a run that does not read the host's y gives a wrong result.
+        y.init(INITIAL_Y);
+        final FloatArray expected = new FloatArray(numElements);
+        expected.init(INITIAL_Y);
+        saxpy(alpha, x, expected);
 
         runBenchmark(device);
         executionPlan.clearProfiles();
 
-        saxpy(alpha, x, result);
-
-        final float ulp = findULPDistance(y, result);
-        return ulp < MAX_ULP;
+        final float ulp = findULPDistance(y, expected);
+        final boolean valid = ulp < MAX_ULP;
+        System.out.printf("Number validation: %s\n", valid);
+        return valid;
     }
-
 }

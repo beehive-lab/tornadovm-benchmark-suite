@@ -44,7 +44,8 @@ public class SaxpyJava extends BenchmarkDriver {
         for (int i = 0; i < numElements; i++) {
             x.set(i, i);
         }
-
+        // Same input as SaxpyTornado: y is read as well as written.
+        y.init(1f);
     }
 
     @Override
