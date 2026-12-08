@@ -51,6 +51,13 @@ elif command -v gtimeout > /dev/null; then
 fi
 
 mkdir -p "$LOG_DIR"
+
+# Backend of each TornadoVM device ("0:0 OpenCL"), from `tornado --devices`: device names do not
+# always say it (NVIDIA names its OpenCL platform "NVIDIA CUDA").
+BACKENDS=$(tornado --devices 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk '
+  /^Driver: / { backend = $2 }
+  /Tornado device=/ { sub(/.*Tornado device=/, ""); print $1, backend }')
+
 SUMMARY=$LOG_DIR/summary.md
 {
   echo "| Benchmark | Params | Result | Device | Speedup (median) |"
@@ -84,7 +91,10 @@ for entry in "${SMALL_SIZES[@]}"; do
   grep -qiE 'Number validation: (false|.* vs )|Is correct\?: false' "$log" && reasons+=("validation failed")
 
   # One entry per device, joined with <br> so each benchmark stays one table row.
-  device=$(echo "$device_lines" | sed -n 's/.*device=\([0-9]*:[0-9]*\),.*deviceName=\(.*\)$/\1\2/p' | awk 'NR > 1 { printf "<br>" } { printf "%s", $0 }')
+  device=$(echo "$device_lines" | sed -n 's/.*device=\([0-9]*:[0-9]*\),.*deviceName= *\(.*\)$/\1 \2/p' \
+    | BACKENDS="$BACKENDS" awk '
+        BEGIN { n = split(ENVIRON["BACKENDS"], rows, "\n"); for (i = 1; i <= n; i++) { split(rows[i], f, " "); backend[f[1]] = f[2] } }
+        { id = $1; sub(/^[^ ]* /, ""); printf "%s%s %s%s", (NR > 1 ? "<br>" : ""), id, (id in backend ? "(" backend[id] ") " : ""), $0 }')
   speedup=$(echo "$device_lines" | sed -n 's/.*speedupMedian=\([^,]*\),.*/\1/p' | awk 'NR > 1 { printf "<br>" } { printf "%.2f", $0 }')
   if grep -q 'TornadoDeviceFP64NotSupported' "$log"; then
     # A double-precision kernel on a device without FP64 (e.g. Apple GPUs): not a TornadoVM bug.
