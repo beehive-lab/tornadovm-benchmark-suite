@@ -11,14 +11,20 @@
 # runner catches exceptions, so these checks read the output instead. A double-precision
 # benchmark on a device without FP64 is reported as skipped, not failed.
 #
-#   bin/smoke-test.sh               all benchmarks
-#   bin/smoke-test.sh sgemm nbody   only these
+# SMOKE_SIZES picks the sizes: "small" (the default) to check that everything runs, or "history"
+# for the sizes the performance history (bin/perf-history.py) is measured at: large enough for the
+# device time to count, and quick enough to run for every TornadoVM release and SDK.
+#
+#   bin/smoke-test.sh                          all benchmarks, small sizes
+#   bin/smoke-test.sh sgemm nbody              only these
+#   SMOKE_SIZES=history bin/smoke-test.sh      all benchmarks, history sizes
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 LOG_DIR=${SMOKE_LOG_DIR:-$ROOT/benchmarks_results/smoke}
 JVM_FLAGS=${SMOKE_JVM_FLAGS:-"-Xms1G -Xmx4G"}
 TIMEOUT=${SMOKE_TIMEOUT:-600}
+SIZES=${SMOKE_SIZES:-small}
 
 # <name> <iterations> <sizes...>, in the argument order each benchmark's parseArgs expects.
 SMALL_SIZES=(
@@ -39,6 +45,36 @@ SMALL_SIZES=(
   "dft 5 512"
   "juliaset 5 256"
 )
+
+# Each benchmark's default size (what its parseArgs uses with no arguments, and what
+# bin/tornado-benchmarks.py runs), written out so the history keeps measuring the same thing if a
+# default changes. Where the serial Java reference is slow, fewer iterations: mandelbrot and
+# juliaset would otherwise take minutes, and juliaset runs at 4096 rather than 8192.
+# Changing an entry starts a new line in the history: its params are part of what it measures.
+HISTORY_SIZES=(
+  "saxpy 101 16777216"
+  "addImage 101 2048 2048"
+  "stencil 101 1048576"
+  "convolvearray 100 2048 2048 5"
+  "convolveimage 100 2048 2048 5"
+  "blackscholes 100 8192"
+  "montecarlo 41 8192"
+  "blurFilter 11 512"
+  "renderTrack 51 8192"
+  "euler 16 128"
+  "nbody 51 16384"
+  "sgemm 20 512 512"
+  "dgemm 20 512 512"
+  "mandelbrot 21 512"
+  "dft 15 8192"
+  "juliaset 11 4096"
+)
+
+case "$SIZES" in
+  small) ENTRIES=("${SMALL_SIZES[@]}") ;;
+  history) ENTRIES=("${HISTORY_SIZES[@]}") ;;
+  *) echo "SMOKE_SIZES must be small or history (got '$SIZES')" >&2; exit 2 ;;
+esac
 
 command -v tornado > /dev/null || { echo "tornado is not on the PATH: install a TornadoVM SDK first" >&2; exit 2; }
 [ -f "$ROOT/target/tornadovm-benchmark-suite.jar" ] || { echo "target/tornadovm-benchmark-suite.jar is missing: run mvn package first" >&2; exit 2; }
@@ -65,7 +101,7 @@ SUMMARY=$LOG_DIR/summary.md
 } > "$SUMMARY"
 
 FAILED=()
-for entry in "${SMALL_SIZES[@]}"; do
+for entry in "${ENTRIES[@]}"; do
   name=${entry%% *}
   if [ $# -gt 0 ] && [[ ! " $* " =~ " $name " ]]; then
     continue

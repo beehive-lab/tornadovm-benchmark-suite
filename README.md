@@ -190,8 +190,9 @@ does not run on a TornadoVM device or validates false (a double-precision benchm
 reported as skipped). It writes the logs and a summary table to `benchmarks_results/smoke/`.
 
 ```bash
-bin/smoke-test.sh               # all benchmarks
-bin/smoke-test.sh sgemm nbody   # only these
+bin/smoke-test.sh                       # all benchmarks
+bin/smoke-test.sh sgemm nbody           # only these
+SMOKE_SIZES=history bin/smoke-test.sh   # the sizes the performance history is measured at
 ```
 
 ## New TornadoVM releases
@@ -202,6 +203,29 @@ When TornadoVM publishes a release, its release pipeline dispatches a `tornadovm
 release's OpenCL SDKs over PoCL (OpenCL on the CI runner's CPU) and on its `full` SDKs on a self-hosted NVIDIA GPU
 runner (CUDA/PTX and OpenCL), and opens a pull request with the results. To run it by hand, dispatch the workflow
 from the Actions tab with a version; uncheck `gpu` to skip the GPU runner.
+
+## Performance across TornadoVM releases
+
+[The performance history](https://beehive-lab.github.io/tornadovm-benchmark-suite/) shows how each benchmark's time
+changes from one TornadoVM release to the next, on the self-hosted NVIDIA GPU runner, through both the CUDA (PTX)
+and the OpenCL backends, with TornadoVM's JDK 21 and JDK 22+ builds. It draws
+[`docs/perf-history.jsonl`](docs/perf-history.jsonl): one row per release, SDK, benchmark and device, with the
+median, average, best and first-iteration times, the Java time and the speedup.
+
+For each new release, the GPU job of `bump-tornadovm-version.yml` also runs every benchmark at a larger size
+(`SMOKE_SIZES=history bin/smoke-test.sh`: the default sizes, with fewer iterations where Java is slow), and the release's pull request adds the times to the history. To measure
+older releases, or to measure some again, dispatch
+[`perf-history-backfill.yml`](.github/workflows/perf-history-backfill.yml) with their versions: it opens a pull
+request that adds them, replacing earlier rows of the same release. Both use
+[`bin/perf-history.py`](bin/perf-history.py), which you can also run on your own results:
+
+```bash
+tornado --devices > devices.txt
+SMOKE_SIZES=history SMOKE_LOG_DIR=benchmarks_results/history bin/smoke-test.sh
+bin/perf-history.py record --log-dir benchmarks_results/history --devices devices.txt \
+    --version 8.2.0 --sdk 8.2.0-jdk22plus-metal --jdk 25 --runner "my-mac" > rows.jsonl
+bin/perf-history.py merge docs/perf-history.jsonl rows.jsonl
+```
 
 ## License
 

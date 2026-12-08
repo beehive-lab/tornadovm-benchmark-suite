@@ -1,0 +1,126 @@
+name: Backfill the performance history
+
+# Measures TornadoVM releases on the self-hosted NVIDIA GPU runner (gpu-benchmarks.yml, history
+# sizes only) and opens a PR that adds them to the performance history (docs/perf-history.jsonl,
+# drawn by docs/index.html). New releases are measured by bump-tornadovm-version.yml; use this for
+# releases from before the history existed, or to re-measure some after a change to the suite or
+# the runner. Rows of the same release and SDK replace the ones already in the history.
+#
+# Each release is built from this commit of the suite with tornadovm.base.version set to it, and
+# run on its jdk21-full SDK on JDK 21 and its jdk22plus-full SDK on JDK 25. The suite builds
+# against every release since 6.0.0, the first with the jdk21 / jdk22plus SDK names. A release
+# that does not build or run on the runner is left out, and the PR says which.
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: 'TornadoVM versions to measure, separated by spaces.'
+        required: true
+        type: string
+        default: '6.0.0 6.1.0 7.0.0 7.0.1 7.1.0 7.2.0 7.3.0 7.3.1 8.0.0 8.1.0 8.2.0'
+
+concurrency:
+  group: perf-history-backfill
+  cancel-in-progress: false
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Build the matrix
+        id: matrix
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          set -euo pipefail
+          include="[]"
+          for v in $VERSIONS; do
+            v="${v#v}"
+            if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::versions must be X.Y.Z separated by spaces (got '$v')."
+              exit 1
+            fi
+            include=$(jq -c --arg v "$v" '. + [{version: $v, jdk: "21", sdk: "jdk21-full"}, {version: $v, jdk: "25", sdk: "jdk22plus-full"}]' <<< "$include")
+          done
+          echo "matrix={\"include\":$include}" >> "$GITHUB_OUTPUT"
+          jq . <<< "$include"
+
+  measure:
+    needs: versions
+    name: GPU (${{ matrix.version }}, JDK ${{ matrix.jdk }})
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    uses: ./.github/workflows/gpu-benchmarks.yml
+    with:
+      version: ${{ matrix.version }}
+      jdk: ${{ matrix.jdk }}
+      sdk: ${{ matrix.sdk }}
+      smoke: false
+      history: true
+      artifact: history-${{ matrix.version }}-jdk${{ matrix.jdk }}
+
+  open-pr:
+    needs: [versions, measure]
+    if: always() && needs.versions.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect the results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: history-*
+          path: ${{ runner.temp }}/history
+
+      - name: Add them to the performance history
+        env:
+          VERSIONS: ${{ inputs.versions }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rows=("$RUNNER_TEMP"/history/*/history-*.jsonl)
+          missing=()
+          for v in $VERSIONS; do
+            v="${v#v}"
+            for jdk in 21 25; do
+              f="$RUNNER_TEMP/history/history-$v-jdk$jdk/history-$v-jdk$jdk.jsonl"
+              [ -s "$f" ] || missing+=("$v (JDK $jdk)")
+            done
+          done
+          {
+            echo "Automated: measures TornadoVM releases on the self-hosted NVIDIA GPU runner and adds them to the performance history (\`docs/perf-history.jsonl\`), shown on https://beehive-lab.github.io/tornadovm-benchmark-suite/ once this PR is merged."
+            echo
+            echo "Requested: \`$VERSIONS\`, each on its \`jdk21-full\` SDK (JDK 21) and \`jdk22plus-full\` SDK (JDK 25), every benchmark at the history sizes of \`bin/smoke-test.sh\`, with validation ([run]($RUN_URL))."
+            echo
+            if [ ${#missing[@]} -gt 0 ]; then
+              echo "Not measured (the build or the run failed; see the run): ${missing[*]}."
+            else
+              echo "Every requested release was measured."
+            fi
+          } > "$RUNNER_TEMP/pr-body.md"
+          if [ ${#rows[@]} -eq 0 ]; then
+            echo "::error::No release was measured."
+            exit 1
+          fi
+          python3 bin/perf-history.py merge docs/perf-history.jsonl "${rows[@]}" 2>&1 | tee -a "$RUNNER_TEMP/pr-body.md"
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v6
+        with:
+          commit-message: "Add TornadoVM ${{ inputs.versions }} to the performance history"
+          branch: perf-history-backfill
+          delete-branch: true
+          title: "Add TornadoVM releases to the performance history"
+          body-path: ${{ runner.temp }}/pr-body.md
+          add-paths: docs/perf-history.jsonl
