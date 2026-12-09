@@ -7,7 +7,8 @@ name: Backfill the performance history
 # the runner. Rows of the same release and SDK replace the ones already in the history.
 #
 # Each release is built from this commit of the suite with tornadovm.base.version set to it, and
-# run on its jdk21-full SDK on JDK 21 and its jdk22plus-full SDK on JDK 25. The suite builds
+# run on its jdk21-full SDK on JDK 21 and its jdk22plus-full SDK on JDK 25, and on its jdk21-hip
+# and jdk22plus-hip SDKs where SDKMAN! has them (8.2.0 and later). The suite builds
 # against every release since 6.0.0, the first with the jdk21 / jdk22plus SDK names. A release
 # that does not build or run on the runner is left out, and the PR says which.
 
@@ -45,13 +46,21 @@ jobs:
               exit 1
             fi
             include=$(jq -c --arg v "$v" '. + [{version: $v, jdk: "21", sdk: "jdk21-full"}, {version: $v, jdk: "25", sdk: "jdk22plus-full"}]' <<< "$include")
+            # HIP SDKs exist from 8.2.0 on: add them where SDKMAN! has them (it redirects to the download).
+            for pair in 21:jdk21-hip 25:jdk22plus-hip; do
+              jdk=${pair%%:*} sdk=${pair#*:}
+              code=$(curl -s -o /dev/null -w '%{http_code}' "https://api.sdkman.io/2/broker/download/tornadovm/$v-$sdk/linuxx64" || true)
+              if [ "$code" = 302 ]; then
+                include=$(jq -c --arg v "$v" --arg jdk "$jdk" --arg sdk "$sdk" '. + [{version: $v, jdk: $jdk, sdk: $sdk}]' <<< "$include")
+              fi
+            done
           done
           echo "matrix={\"include\":$include}" >> "$GITHUB_OUTPUT"
           jq . <<< "$include"
 
   measure:
     needs: versions
-    name: GPU (${{ matrix.version }}, JDK ${{ matrix.jdk }})
+    name: GPU (${{ matrix.version }}-${{ matrix.sdk }}, JDK ${{ matrix.jdk }})
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -63,7 +72,7 @@ jobs:
       sdk: ${{ matrix.sdk }}
       smoke: false
       history: true
-      artifact: history-${{ matrix.version }}-jdk${{ matrix.jdk }}
+      artifact: history-${{ matrix.version }}-${{ matrix.sdk }}
 
   open-pr:
     needs: [versions, measure]
@@ -85,23 +94,21 @@ jobs:
       - name: Add them to the performance history
         env:
           VERSIONS: ${{ inputs.versions }}
+          MATRIX: ${{ needs.versions.outputs.matrix }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           rows=("$RUNNER_TEMP"/history/*/history-*.jsonl)
           missing=()
-          for v in $VERSIONS; do
-            v="${v#v}"
-            for jdk in 21 25; do
-              f="$RUNNER_TEMP/history/history-$v-jdk$jdk/history-$v-jdk$jdk.jsonl"
-              [ -s "$f" ] || missing+=("$v (JDK $jdk)")
-            done
-          done
+          while read -r v sdk jdk; do
+            f="$RUNNER_TEMP/history/history-$v-$sdk/history-$v-$sdk.jsonl"
+            [ -s "$f" ] || missing+=("$v-$sdk (JDK $jdk)")
+          done < <(jq -r '.include[] | "\(.version) \(.sdk) \(.jdk)"' <<< "$MATRIX")
           {
-            echo "Automated: measures TornadoVM releases on the self-hosted NVIDIA GPU runner and adds them to the performance history (\`docs/perf-history.jsonl\`), shown on https://beehive-lab.github.io/tornadovm-benchmark-suite/ once this PR is merged."
+            echo "Automated: measures TornadoVM releases on the self-hosted GPU runner and adds them to the performance history (\`docs/perf-history.jsonl\`), shown on https://beehive-lab.github.io/tornadovm-benchmark-suite/ once this PR is merged."
             echo
-            echo "Requested: \`$VERSIONS\`, each on its \`jdk21-full\` SDK (JDK 21) and \`jdk22plus-full\` SDK (JDK 25), every benchmark at the history sizes of \`bin/smoke-test.sh\`, with validation ([run]($RUN_URL))."
+            echo "Requested: \`$VERSIONS\`, each on its \`jdk21-full\` SDK (JDK 21) and \`jdk22plus-full\` SDK (JDK 25), and on its \`-hip\` SDKs where it has them, every benchmark at the history sizes of \`bin/smoke-test.sh\`, with validation ([run]($RUN_URL))."
             echo
             if [ ${#missing[@]} -gt 0 ]; then
               echo "Not measured (the build or the run failed; see the run): ${missing[*]}."

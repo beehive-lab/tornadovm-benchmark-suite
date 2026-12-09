@@ -185,11 +185,36 @@ jobs:
       sdk: ${{ matrix.sdk }}
       smoke: true
       history: true
-      artifact: smoke-gpu-jdk${{ matrix.jdk }}
+      artifact: smoke-gpu-${{ matrix.sdk }}
+
+  # The HIP SDKs on the same runner's AMD integrated GPU, for the performance history only: its
+  # own job, so that a HIP failure does not hold back the version bump.
+  gpu-hip-history:
+    needs: resolve-version
+    if: github.event_name == 'repository_dispatch' || inputs.gpu
+    name: GPU history (JDK ${{ matrix.jdk }}, ${{ matrix.sdk }})
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - jdk: 21
+            sdk: jdk21-hip
+          - jdk: 25
+            sdk: jdk22plus-hip
+    uses: ./.github/workflows/gpu-benchmarks.yml
+    with:
+      version: ${{ needs.resolve-version.outputs.version }}
+      jdk: ${{ matrix.jdk }}
+      sdk: ${{ matrix.sdk }}
+      smoke: false
+      history: true
+      artifact: smoke-gpu-${{ matrix.sdk }}
 
   open-pr:
-    needs: [resolve-version, smoke-test, gpu-smoke-test]
-    # always(): a gpu-smoke-test skipped on purpose (gpu unchecked) must not skip the PR.
+    needs: [resolve-version, smoke-test, gpu-smoke-test, gpu-hip-history]
+    # always(): a gpu-smoke-test skipped on purpose (gpu unchecked) must not skip the PR, and
+    # gpu-hip-history's result does not matter.
     if: >
       always() &&
       needs.resolve-version.outputs.changed == 'true' &&
@@ -229,6 +254,7 @@ jobs:
         env:
           VERSION: ${{ needs.resolve-version.outputs.version }}
           GPU_RESULT: ${{ needs.gpu-smoke-test.result }}
+          HIP_RESULT: ${{ needs.gpu-hip-history.result }}
           HISTORY_ADDED: ${{ steps.history.outputs.added }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -241,6 +267,11 @@ jobs:
             echo
             if [ "$GPU_RESULT" = "success" ]; then
               echo "On the self-hosted NVIDIA GPU runner, every benchmark also runs on the \`$VERSION-jdk21-full\` and \`$VERSION-jdk22plus-full\` SDKs, on each device TornadoVM finds (CUDA/PTX and OpenCL)."
+              if [ "$HIP_RESULT" = "success" ]; then
+                echo "The \`$VERSION-jdk21-hip\` and \`$VERSION-jdk22plus-hip\` SDKs ran on the runner's AMD integrated GPU, for the performance history only."
+              else
+                echo "The HIP runs on the runner's AMD integrated GPU did not all succeed (\`$HIP_RESULT\`); see the run. They do not hold back this PR."
+              fi
               if [ "$HISTORY_ADDED" = "true" ]; then
                 echo
                 echo "The GPU runs at larger sizes are added to the performance history (\`docs/perf-history.jsonl\`), shown on https://beehive-lab.github.io/tornadovm-benchmark-suite/ once this PR is merged."
