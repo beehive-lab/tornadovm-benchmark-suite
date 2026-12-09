@@ -1,7 +1,8 @@
 name: GPU benchmarks
 
-# Runs the suite on the self-hosted NVIDIA GPU runner, labeled [self-hosted, Linux, X64,
-# nvidia-gpu], against one TornadoVM release and SDK. Called by bump-tornadovm-version.yml for each
+# Runs the suite on the self-hosted GPU runner, labeled [self-hosted, Linux, X64, nvidia-gpu],
+# against one TornadoVM release and SDK. The runner has an NVIDIA GPU, used by the -full (up to
+# 8.1.0), -cuda and -opencl SDKs, and an AMD integrated GPU with ROCm, used by the -hip SDKs. Called by bump-tornadovm-version.yml for each
 # new release, and by perf-history-backfill.yml to measure older ones.
 #
 # smoke: every benchmark once at a small size, with validation (bin/smoke-test.sh); a failure
@@ -10,7 +11,8 @@ name: GPU benchmarks
 #   history (bin/perf-history.py, docs/index.html) in history-<artifact>.jsonl. A benchmark that
 #   fails here is recorded as failed and does not fail the job.
 #
-# The runner needs an NVIDIA driver that supports CUDA 13 (R580+), curl, zip and unzip; the JDK
+# The runner needs an NVIDIA driver that supports CUDA 13 (R580+), ROCm for the HIP SDKs, curl,
+# zip and unzip; the JDK
 # comes from actions/setup-java and the SDK from SDKMAN!, installed in the runner's tool cache.
 
 on:
@@ -25,7 +27,7 @@ on:
         required: true
         type: string
       sdk:
-        description: 'SDK suffix after the version, e.g. jdk21-full.'
+        description: 'SDK suffix after the version, e.g. jdk21-full, jdk21-cuda or jdk21-hip.'
         required: true
         type: string
       smoke:
@@ -64,8 +66,12 @@ jobs:
       - name: Set tornadovm.base.version (working copy only)
         run: bin/set-tornadovm-version.sh "$VERSION"
 
-      - name: Show the GPU
-        run: nvidia-smi
+      - name: Show the GPUs
+        run: |
+          nvidia-smi
+          if [[ "$SDK_ID" == *-hip ]]; then
+            rocminfo 2>/dev/null | grep -E 'Marketing Name|Name: +gfx' || echo "rocminfo found no AMD GPU."
+          fi
 
       # SDKMAN! lives in the runner's tool cache rather than the runner user's home, so it does
       # not touch anything else on the machine, and SDKs stay installed between runs. It also
@@ -105,8 +111,13 @@ jobs:
           set -euo pipefail
           tornado --version || true
           tornado --devices | tee devices.txt
-          if ! grep -qi 'NVIDIA' devices.txt; then
-            echo "::error::TornadoVM found no NVIDIA device."
+          # A -hip SDK has only the HIP backend; the others must find the NVIDIA GPU.
+          case "$SDK_ID" in
+            *-hip) want='HIP' ;;
+            *) want='NVIDIA' ;;
+          esac
+          if ! grep -qi "$want" devices.txt; then
+            echo "::error::TornadoVM found no $want device."
             exit 1
           fi
 
@@ -118,7 +129,7 @@ jobs:
         if: inputs.smoke && always()
         run: |
           {
-            echo "### TornadoVM ${SDK_ID} on JDK ${{ inputs.jdk }}, NVIDIA GPU"
+            echo "### TornadoVM ${SDK_ID} on JDK ${{ inputs.jdk }}"
             echo
             cat "$SMOKE_LOG_DIR/summary.md" 2>/dev/null || echo "The benchmarks did not run; see the job log."
           } | tee "summary-${{ inputs.artifact }}.md" >> "$GITHUB_STEP_SUMMARY"
@@ -139,6 +150,8 @@ jobs:
         if: inputs.history && !cancelled() && steps.history.outcome != 'skipped'
         run: |
           set -euo pipefail
+          # The runner is named after its NVIDIA GPU for every SDK, so HIP results sit beside the
+          # others on the page; each row's device_name says which GPU ran it.
           GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
           python3 bin/perf-history.py record \
             --log-dir "$HISTORY_LOG_DIR" --devices devices.txt \

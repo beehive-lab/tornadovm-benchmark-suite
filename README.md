@@ -207,8 +207,10 @@ from the Actions tab with a version; uncheck `gpu` to skip the GPU runner.
 ## Performance across TornadoVM releases
 
 [The performance history](https://beehive-lab.github.io/tornadovm-benchmark-suite/) shows how each benchmark's time
-changes from one TornadoVM release to the next, on the self-hosted NVIDIA GPU runner, through both the CUDA (PTX)
-and the OpenCL backends, with TornadoVM's JDK 21 and JDK 22+ builds. It draws
+changes from one TornadoVM release to the next, on the self-hosted GPU runner, with TornadoVM's JDK 21 and JDK 22+
+builds: through the CUDA (PTX) and the OpenCL backends on its NVIDIA GPU (the `-full` SDKs up to 8.1.0, then the
+`-cuda` and `-opencl` SDKs, as 8.2.0 has no `-full`), and, from 8.2.0, the first release with HIP SDKs, through the
+HIP backend on its AMD integrated GPU. It draws
 [`docs/perf-history.jsonl`](docs/perf-history.jsonl): one row per release, SDK, benchmark and device, with the
 median, average, best and first-iteration times, the Java time and the speedup.
 
