@@ -91,7 +91,8 @@
       speedup_median:     { label: 'Speedup over Java', unit: '×', time: false },
     };
     // One colour per backend, one dash per JDK line of the TornadoVM build.
-    const BACKEND_COLORS = { PTX: '#1a7f37', OpenCL: '#0969da', SPIRV: '#8250df', Metal: '#bc4c00', HIP: '#cf222e' };
+    // Backend names as `tornado --devices` prints them (PTX shows up as CUDADriver).
+    const BACKEND_COLORS = { PTX: '#1a7f37', CUDADriver: '#1a7f37', OpenCL: '#0969da', SPIRV: '#8250df', Metal: '#bc4c00', HIP: '#cf222e', HIPDriver: '#cf222e' };
     const FALLBACK_COLORS = ['#bf3989', '#9a6700', '#57606a'];
     const DASHES = ['solid', 'dash', 'dot', 'dashdot'];
 

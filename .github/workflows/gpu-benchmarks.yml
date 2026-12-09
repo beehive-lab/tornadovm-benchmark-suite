@@ -1,8 +1,8 @@
 name: GPU benchmarks
 
 # Runs the suite on the self-hosted GPU runner, labeled [self-hosted, Linux, X64, nvidia-gpu],
-# against one TornadoVM release and SDK. The runner has an NVIDIA GPU, used by the -full SDKs
-# (OpenCL, PTX, SPIR-V), and an AMD integrated GPU with ROCm, used by the -hip SDKs. Called by bump-tornadovm-version.yml for each
+# against one TornadoVM release and SDK. The runner has an NVIDIA GPU, used by the -full (up to
+# 8.1.0), -cuda and -opencl SDKs, and an AMD integrated GPU with ROCm, used by the -hip SDKs. Called by bump-tornadovm-version.yml for each
 # new release, and by perf-history-backfill.yml to measure older ones.
 #
 # smoke: every benchmark once at a small size, with validation (bin/smoke-test.sh); a failure
@@ -27,7 +27,7 @@ on:
         required: true
         type: string
       sdk:
-        description: 'SDK suffix after the version, e.g. jdk21-full or jdk21-hip.'
+        description: 'SDK suffix after the version, e.g. jdk21-full, jdk21-cuda or jdk21-hip.'
         required: true
         type: string
       smoke:

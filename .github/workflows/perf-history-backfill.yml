@@ -7,8 +7,11 @@ name: Backfill the performance history
 # the runner. Rows of the same release and SDK replace the ones already in the history.
 #
 # Each release is built from this commit of the suite with tornadovm.base.version set to it, and
-# run on its jdk21-full SDK on JDK 21 and its jdk22plus-full SDK on JDK 25, and on its jdk21-hip
-# and jdk22plus-hip SDKs where SDKMAN! has them (8.2.0 and later). The suite builds
+# run on JDK 21 with its jdk21 SDKs and on JDK 25 with its jdk22plus SDKs: the -full SDK
+# (OpenCL, PTX, SPIR-V) up to 8.1.0, and from 8.2.0, which has no -full SDK, the -opencl and -cuda
+# SDKs; and the -hip SDK where there is one (8.2.0 and later). An SDK counts as there when
+# SDKMAN!'s download of it works: SDKMAN! still lists 8.2.0's -full SDKs, whose download is gone.
+# The suite builds
 # against every release since 6.0.0, the first with the jdk21 / jdk22plus SDK names. A release
 # that does not build or run on the runner is left out, and the PR says which.
 
@@ -38,23 +41,38 @@ jobs:
           VERSIONS: ${{ inputs.versions }}
         run: |
           set -euo pipefail
+          # Whether SDKMAN!'s download of the SDK works (it redirects to the release asset). The
+          # broker refuses HEAD, so this fetches the first byte.
+          available() {
+            case "$(curl -sL -r 0-0 -o /dev/null -w '%{http_code}' "https://api.sdkman.io/2/broker/download/tornadovm/$1/linuxx64" || true)" in
+              200|206) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
           include="[]"
+          add() { include=$(jq -c --arg v "$1" --arg jdk "$2" --arg sdk "$3" '. + [{version: $v, jdk: $jdk, sdk: $sdk}]' <<< "$include"); }
           for v in $VERSIONS; do
             v="${v#v}"
             if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::versions must be X.Y.Z separated by spaces (got '$v')."
               exit 1
             fi
-            include=$(jq -c --arg v "$v" '. + [{version: $v, jdk: "21", sdk: "jdk21-full"}, {version: $v, jdk: "25", sdk: "jdk22plus-full"}]' <<< "$include")
-            # HIP SDKs exist from 8.2.0 on: add them where SDKMAN! has them (it redirects to the download).
-            for pair in 21:jdk21-hip 25:jdk22plus-hip; do
-              jdk=${pair%%:*} sdk=${pair#*:}
-              code=$(curl -s -o /dev/null -w '%{http_code}' "https://api.sdkman.io/2/broker/download/tornadovm/$v-$sdk/linuxx64" || true)
-              if [ "$code" = 302 ]; then
-                include=$(jq -c --arg v "$v" --arg jdk "$jdk" --arg sdk "$sdk" '. + [{version: $v, jdk: $jdk, sdk: $sdk}]' <<< "$include")
+            for pair in 21:jdk21 25:jdk22plus; do
+              jdk=${pair%%:*} line=${pair#*:}
+              if available "$v-$line-full"; then
+                add "$v" "$jdk" "$line-full"
+              else
+                for backend in opencl cuda; do
+                  if available "$v-$line-$backend"; then add "$v" "$jdk" "$line-$backend"; fi
+                done
               fi
+              if available "$v-$line-hip"; then add "$v" "$jdk" "$line-hip"; fi
             done
           done
+          if [ "$include" = "[]" ]; then
+            echo "::error::SDKMAN! has no TornadoVM SDK for: $VERSIONS"
+            exit 1
+          fi
           echo "matrix={\"include\":$include}" >> "$GITHUB_OUTPUT"
           jq . <<< "$include"
 
@@ -102,13 +120,13 @@ jobs:
           rows=("$RUNNER_TEMP"/history/*/history-*.jsonl)
           missing=()
           while read -r v sdk jdk; do
-            f="$RUNNER_TEMP/history/history-$v-$sdk/history-$v-$sdk.jsonl"
-            [ -s "$f" ] || missing+=("$v-$sdk (JDK $jdk)")
+            rows_of_run=("$RUNNER_TEMP/history/history-$v-$sdk"/*.jsonl)
+            [ ${#rows_of_run[@]} -gt 0 ] && [ -s "${rows_of_run[0]}" ] || missing+=("$v-$sdk (JDK $jdk)")
           done < <(jq -r '.include[] | "\(.version) \(.sdk) \(.jdk)"' <<< "$MATRIX")
           {
             echo "Automated: measures TornadoVM releases on the self-hosted GPU runner and adds them to the performance history (\`docs/perf-history.jsonl\`), shown on https://beehive-lab.github.io/tornadovm-benchmark-suite/ once this PR is merged."
             echo
-            echo "Requested: \`$VERSIONS\`, each on its \`jdk21-full\` SDK (JDK 21) and \`jdk22plus-full\` SDK (JDK 25), and on its \`-hip\` SDKs where it has them, every benchmark at the history sizes of \`bin/smoke-test.sh\`, with validation ([run]($RUN_URL))."
+            echo "Requested: \`$VERSIONS\`, each on its \`jdk21\` SDKs (JDK 21) and \`jdk22plus\` SDKs (JDK 25): \`-full\`, or \`-opencl\` and \`-cuda\` where there is no \`-full\`, and \`-hip\` where there is one; every benchmark at the history sizes of \`bin/smoke-test.sh\`, with validation ([run]($RUN_URL))."
             echo
             if [ ${#missing[@]} -gt 0 ]; then
               echo "Not measured (the build or the run failed; see the run): ${missing[*]}."
