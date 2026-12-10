@@ -48,14 +48,14 @@ sdk list java
 sdk install java <21.x identifier>
 ```
 
-Install the latest TornadoVM release, **8.2.0**, built for JDK 21, with the backend for your hardware:
+Install the latest TornadoVM release, **8.3.0**, built for JDK 21, with the backend for your hardware:
 
 | Your hardware | Command |
 |---|---|
-| Apple Silicon (M1-M4) | `sdk install tornadovm 8.2.0-jdk21-metal` |
-| NVIDIA GPU (Linux) | `sdk install tornadovm 8.2.0-jdk21-cuda` |
-| Any OpenCL device: NVIDIA / AMD / Intel GPUs, multi-core CPUs (Linux, macOS) | `sdk install tornadovm 8.2.0-jdk21-opencl` |
-| Everything above (Linux) | `sdk install tornadovm 8.2.0-jdk21-full` |
+| Apple Silicon (M1-M4) | `sdk install tornadovm 8.3.0-jdk21-metal` |
+| NVIDIA GPU (Linux) | `sdk install tornadovm 8.3.0-jdk21-cuda` |
+| Any OpenCL device: NVIDIA / AMD / Intel GPUs, multi-core CPUs (Linux, macOS) | `sdk install tornadovm 8.3.0-jdk21-opencl` |
+| Everything above (Linux) | `sdk install tornadovm 8.3.0-jdk21-full` |
 
 SDKMAN! sets `TORNADOVM_HOME` and puts the `tornado` launcher on your `PATH`. Check that TornadoVM sees your
 accelerator:
@@ -65,8 +65,8 @@ echo $TORNADOVM_HOME
 tornado --devices
 ```
 
-If your `JAVA_HOME` is a JDK 22 or newer, install the `8.2.0-jdk22plus-<backend>` build instead. The build in the
-next step picks the matching TornadoVM API (`8.2.0-jdk21` or `8.2.0-jdk22plus`) from the JDK that runs Maven.
+If your `JAVA_HOME` is a JDK 22 or newer, install the `8.3.0-jdk22plus-<backend>` build instead. The build in the
+next step picks the matching TornadoVM API (`8.3.0-jdk21` or `8.3.0-jdk22plus`) from the JDK that runs Maven.
 
 ## 2. Build the suite
 
@@ -209,7 +209,7 @@ from the Actions tab with a version; uncheck `gpu` to skip the GPU runner.
 [The performance history](https://beehive-lab.github.io/tornadovm-benchmark-suite/) shows how each benchmark's time
 changes from one TornadoVM release to the next, on the self-hosted GPU runner, with TornadoVM's JDK 21 and JDK 22+
 builds: through the CUDA (PTX) and the OpenCL backends on its NVIDIA GPU (the `-full` SDKs up to 8.1.0, then the
-`-cuda` and `-opencl` SDKs, as 8.2.0 has no `-full`), and, from 8.2.0, the first release with HIP SDKs, through the
+`-cuda` and `-opencl` SDKs, as 8.3.0 has no `-full`), and, from 8.3.0, the first release with HIP SDKs, through the
 HIP backend on its AMD integrated GPU. It draws
 [`docs/perf-history.jsonl`](docs/perf-history.jsonl): one row per release, SDK, benchmark and device, with the
 median, average, best and first-iteration times, the Java time and the speedup.
@@ -225,7 +225,7 @@ request that adds them, replacing earlier rows of the same release. Both use
 tornado --devices > devices.txt
 SMOKE_SIZES=history SMOKE_LOG_DIR=benchmarks_results/history bin/smoke-test.sh
 bin/perf-history.py record --log-dir benchmarks_results/history --devices devices.txt \
-    --version 8.2.0 --sdk 8.2.0-jdk22plus-metal --jdk 25 --runner "my-mac" > rows.jsonl
+    --version 8.3.0 --sdk 8.3.0-jdk22plus-metal --jdk 25 --runner "my-mac" > rows.jsonl
 bin/perf-history.py merge docs/perf-history.jsonl rows.jsonl
 ```
 
