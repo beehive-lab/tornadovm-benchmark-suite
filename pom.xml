@@ -25,7 +25,7 @@
              jdk22plus profiles): <version>-jdk21 on JDK 21, <version>-jdk22plus on JDK 22+.
              .github/workflows/bump-tornadovm-version.yml bumps tornadovm.base.version when
              TornadoVM publishes a new release. -->
-        <tornadovm.base.version>8.2.0</tornadovm.base.version>
+        <tornadovm.base.version>8.3.0</tornadovm.base.version>
         <tornadovm.version>${tornadovm.base.version}-jdk21</tornadovm.version>
         <java.version>21</java.version>
         <jmh.version>1.29</jmh.version>
