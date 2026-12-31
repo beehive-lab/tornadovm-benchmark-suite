@@ -62,7 +62,7 @@ public class JMHStencil {
         private final int size = Integer.parseInt(System.getProperty("x", "1048576"));
         int sz;
         int n;
-        private final float FAC = 1 / 26;
+        private final float FAC = 1.0f / 26;
         private FloatArray a0;
         private FloatArray a1;
         private FloatArray ainit;

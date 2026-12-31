@@ -42,7 +42,7 @@ public class StencilTornado extends BenchmarkDriver {
 
     private final int sz;
     private final int n;
-    private final float FAC = 1 / 26;
+    private final float FAC = 1.0f / 26;
     private FloatArray a0;
     private FloatArray a1;
     private FloatArray ainit;
